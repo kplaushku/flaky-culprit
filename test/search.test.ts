@@ -77,31 +77,28 @@ test('stops at the run limit and still ranks the candidates', async () => {
   assert.ok(result.leader.probability > 1 / COMMITS && result.leader.probability < 0.95);
 });
 
-test('keeps three commits set up at most and does not set one up while it is there', async () => {
+test('keeps the three commits that it used last set up, and goes back to them for free', async () => {
   const lab = simulatedLab({ culprit: 60, rate: 0.2, setupSeconds: 1, runSeconds: 1 }, seededRandom(2));
-  const ready = new Set<number>();
-  let most = 0;
+  /** Least recently used first. */
+  let ready: number[] = [];
   let returned = 0;
-  let previous = -1;
   const watched: Lab = {
     async setUp(commit) {
-      assert.ok(!ready.has(commit), `${commit} was set up already`);
-      ready.add(commit);
-      most = Math.max(most, ready.size);
-      previous = commit;
+      assert.ok(!ready.includes(commit), `${commit} was set up already`);
+      ready.push(commit);
+      assert.ok(ready.length <= 3, `${ready} are set up`);
       return lab.setUp(commit);
     },
     async run(commit) {
-      assert.ok(ready.has(commit), `${commit} is not set up`);
-      if (commit !== previous) returned++;
-      previous = commit;
+      assert.ok(ready.includes(commit), `${commit} is not set up`);
+      if (commit !== ready[ready.length - 1]) returned++;
+      ready = [...ready.filter((other) => other !== commit), commit];
       return lab.run(commit);
     },
     async discard(commit) {
-      assert.ok(ready.delete(commit), `${commit} was not there`);
+      assert.equal(commit, ready.shift(), 'gave up a worktree that it used more recently');
     },
   };
   await search(COMMITS, watched, DEFAULTS);
-  assert.equal(most, 3);
   assert.ok(returned > 0, 'never went back to a commit that was still set up');
 });
