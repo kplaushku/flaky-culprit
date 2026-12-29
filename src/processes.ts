@@ -10,7 +10,6 @@ export interface ShellOptions {
 export interface Exit {
   /** null if killed, for example by the time limit. */
   code: number | null;
-  timedOut: boolean;
   seconds: number;
 }
 
@@ -33,14 +32,7 @@ export function runShell(command: string, options: ShellOptions): Promise<Exit> 
         // already gone
       }
     };
-    let timedOut = false;
-    const timer =
-      timeoutSeconds === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            killGroup();
-          }, timeoutSeconds * 1000);
+    const timer = timeoutSeconds === undefined ? undefined : setTimeout(killGroup, timeoutSeconds * 1000);
     signal.addEventListener('abort', killGroup);
     child.on('error', reject);
     child.on('exit', (code) => {
@@ -49,7 +41,7 @@ export function runShell(command: string, options: ShellOptions): Promise<Exit> 
       // stop servers that the test left running
       killGroup();
       if (signal.aborted) reject(signal.reason);
-      else resolve({ code, timedOut, seconds: (performance.now() - start) / 1000 });
+      else resolve({ code, seconds: (performance.now() - start) / 1000 });
     });
   });
 }
