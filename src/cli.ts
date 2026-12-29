@@ -109,6 +109,10 @@ async function main(args: string[]): Promise<number> {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => interrupt.abort(new Interrupted(signal)));
   }
+  // a closed pipe must not skip the cleanup
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (error) => interrupt.abort(error));
+  }
   const repository = process.cwd();
   const commits = await listCommits(repository, options.good, options.bad);
   const worktrees = new Worktrees(repository, commits, options, interrupt.signal);
