@@ -3,8 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const COMMITS = 40;
-const CULPRIT = 27;
-const PARTS = ['header', 'body', 'footer'];
+const PARTS = ['header', 'menu', 'title', 'summary', 'body', 'notes', 'related', 'footer'];
 
 const IN_SEQUENCE = `
   for (const part of PARTS) parts.push(await read(part));`;
@@ -13,7 +12,7 @@ const IN_PARALLEL = `
 
 const page = (loop: string) => `import { readFile } from 'node:fs/promises';
 
-const PARTS = ${JSON.stringify(PARTS)};
+export const PARTS = ${JSON.stringify(PARTS)};
 const read = (part) => readFile(new URL(\`parts/\${part}.html\`, import.meta.url), 'utf8');
 
 export async function renderPage() {
@@ -24,15 +23,18 @@ export async function renderPage() {
 
 const PAGE_TEST = `import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { renderPage } from './page.js';
+import { PARTS, renderPage } from './page.js';
 
 test('renders the parts in order', async () => {
-  assert.match(await renderPage(), /<header>.*<main>.*<footer>/s);
+  const ids = [...(await renderPage()).matchAll(/id="(\\w+)"/g)].map(([, id]) => id);
+  assert.deepEqual(ids, PARTS);
 });
 `;
 
-export function createRepository(directory: string): { good: string; culprit: string; bad: string } {
+export function createRepository(directory: string, culpritAt = 27) {
   const write = (path: string, text: string) => writeFileSync(join(directory, path), text);
+  const writePart = (part: string, edition: number) =>
+    write(`parts/${part}.html`, `<section id="${part}">Edition ${edition}</section>\n`);
   const git = (minute: number, ...args: string[]) => {
     // fixed dates and identity, so the hashes are the same everywhere
     const date = new Date(Date.UTC(2026, 0, 5, 9, minute)).toISOString();
@@ -61,22 +63,19 @@ export function createRepository(directory: string): { good: string; culprit: st
   write('package-lock.json', JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { '': manifest } }));
   write('page.js', page(IN_SEQUENCE));
   write('page.test.js', PAGE_TEST);
-  write('parts/header.html', '<header>Edition 0</header>\n');
-  write('parts/body.html', '<main>Edition 0</main>\n');
-  write('parts/footer.html', '<footer>Edition 0</footer>\n');
+  for (const part of PARTS) writePart(part, 0);
   git(0, 'init', '--quiet', '--initial-branch=main');
-  const good = commit(0, 'Renders a page from three parts');
+  const good = commit(0, 'Renders a page from eight parts');
 
   let culprit = '';
   let bad = '';
   for (let i = 1; i <= COMMITS; i++) {
-    if (i === CULPRIT) {
+    if (i === culpritAt) {
       write('page.js', page(IN_PARALLEL));
       culprit = bad = commit(i, 'Reads the parts in parallel');
     } else {
       const part = PARTS[i % PARTS.length];
-      const tag = part === 'body' ? 'main' : part;
-      write(`parts/${part}.html`, `<${tag}>Edition ${i}</${tag}>\n`);
+      writePart(part, i);
       bad = commit(i, `Updates the ${part} to edition ${i}`);
     }
   }
