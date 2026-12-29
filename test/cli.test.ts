@@ -11,11 +11,11 @@ import { createRepository } from '../demo/repository.ts';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
 
-test('finds the commit that let two reads race', async (t) => {
+test('finds the commit that let two responses race', async (t) => {
   const { repository, start } = workspace(t);
   const { good, culprit, bad } = createRepository(repository);
   const search = ['--good', good, '--setup', 'npm ci --offline', '--test', 'node page.test.js', '--json'];
-  const { code, stdout } = await start(...search, '--confidence', '0.999', '--max-runs', '5000');
+  const { code, stdout } = await start(...search, '--confidence', '0.999');
   const result = JSON.parse(stdout);
   assert.equal(result.status, 'found');
   assert.equal(result.culprit, culprit);

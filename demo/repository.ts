@@ -3,17 +3,29 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const COMMITS = 40;
-const PARTS = ['header', 'menu', 'title', 'summary', 'body', 'notes', 'related', 'footer'];
+const PARTS = ['header', 'body'];
+
+/** Delays of a slow service. The body overtakes the header in 24% of the runs. */
+const SERVICE = `import { readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const FASTEST = { header: 2, body: 6 };
+
+export async function fetchPart(part) {
+  await sleep(FASTEST[part] + 2 * Math.floor(7 * Math.random()));
+  return readFileSync(new URL(\`parts/\${part}.html\`, import.meta.url), 'utf8');
+}
+`;
 
 const IN_SEQUENCE = `
-  for (const part of PARTS) parts.push(await read(part));`;
+  for (const part of PARTS) parts.push(await fetchPart(part));`;
+// bug: the parts are joined in order of arrival
 const IN_PARALLEL = `
-  await Promise.all(PARTS.map(async (part) => parts.push(await read(part))));`;
+  await Promise.all(PARTS.map(async (part) => parts.push(await fetchPart(part))));`;
 
-const page = (loop: string) => `import { readFile } from 'node:fs/promises';
+const page = (loop: string) => `import { fetchPart } from './service.js';
 
 export const PARTS = ${JSON.stringify(PARTS)};
-const read = (part) => readFile(new URL(\`parts/\${part}.html\`, import.meta.url), 'utf8');
 
 export async function renderPage() {
   const parts = [];${loop}
@@ -61,18 +73,19 @@ export function createRepository(directory: string, culpritAt = 27) {
   const manifest = { name: 'page', version: '1.0.0' };
   write('package.json', JSON.stringify({ ...manifest, type: 'module' }));
   write('package-lock.json', JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { '': manifest } }));
+  write('service.js', SERVICE);
   write('page.js', page(IN_SEQUENCE));
   write('page.test.js', PAGE_TEST);
   for (const part of PARTS) writePart(part, 0);
   git(0, 'init', '--quiet', '--initial-branch=main');
-  const good = commit(0, 'Renders a page from eight parts');
+  const good = commit(0, 'Renders a page from two parts');
 
   let culprit = '';
   let bad = '';
   for (let i = 1; i <= COMMITS; i++) {
     if (i === culpritAt) {
       write('page.js', page(IN_PARALLEL));
-      culprit = bad = commit(i, 'Reads the parts in parallel');
+      culprit = bad = commit(i, 'Fetches the parts in parallel');
     } else {
       const part = PARTS[i % PARTS.length];
       writePart(part, i);
