@@ -25,7 +25,7 @@
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
     "check": "biome ci && tsc",
-    "test": "node --test 'test/*.test.ts'",
+    "test": "node --test --test-timeout=180000 'test/*.test.ts'",
     "demo": "node demo/demo.ts",
     "bench": "node bench/bench.ts",
     "bench:race": "node bench/real-race.ts"
