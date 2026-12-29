@@ -142,8 +142,9 @@ function print(
   rows: { name: string; cells: Summary[] }[],
   show: (cell: Summary) => string,
 ): void {
+  const width = Math.max(14, ...columns.map((column) => column.length)) + 2;
   const line = (label: string, cells: string[]) =>
-    console.log(label.padEnd(36) + cells.map((cell) => cell.padStart(18)).join(''));
+    console.log(label.padEnd(36) + cells.map((cell) => cell.padStart(width)).join(''));
   console.log();
   line(title, columns);
   line('', Array(columns.length).fill(units));
