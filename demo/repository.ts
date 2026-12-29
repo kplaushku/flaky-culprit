@@ -9,10 +9,10 @@ const PARTS = ['header', 'body'];
 const SERVICE = `import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const FASTEST = { header: 2, body: 6 };
+const FASTEST = { header: 2, body: 4 };
 
 export async function fetchPart(part) {
-  await sleep(FASTEST[part] + 2 * Math.floor(7 * Math.random()));
+  await sleep(FASTEST[part] + 2 * Math.floor(5 * Math.random()));
   return readFileSync(new URL(\`parts/\${part}.html\`, import.meta.url), 'utf8');
 }
 `;
