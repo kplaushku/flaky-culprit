@@ -14,12 +14,20 @@ export interface Options {
   /** Stop at this probability. */
   confidence: number;
   maxRuns: number;
+  /** Failure rate before the culprit. */
   background: number;
   /** Worktrees kept at the same time. */
   worktrees?: number;
   /** Replaced by the benchmark. */
   planner?: Planner;
 }
+
+export const DEFAULTS = {
+  confidence: 0.95,
+  maxRuns: 1000,
+  // docs/decisions/0002
+  background: 0.002,
+} satisfies Options;
 
 /** The most likely commit, or a range that cannot be split. */
 export interface Leader {

@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type History, seededRandom, simulatedLab } from '../bench/simulated-lab.ts';
-import { type Lab, type Options, search } from '../src/search.ts';
+import { DEFAULTS, type Lab, type Options, search } from '../src/search.ts';
 
 const COMMITS = 101;
-const OPTIONS: Options = { confidence: 0.95, maxRuns: 1000, background: 0 };
 
 function searchHistory(history: Partial<History>, options: Partial<Options> = {}) {
   const lab = simulatedLab(
     { culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5, ...history },
     seededRandom(1),
   );
-  return search(COMMITS, lab, { ...OPTIONS, ...options });
+  return search(COMMITS, lab, { ...DEFAULTS, ...options });
 }
 
 test('finds the commit that made a test fail three times in ten', async () => {
@@ -21,6 +20,22 @@ test('finds the commit that made a test fail three times in ten', async () => {
   assert.ok(result.leader.probability >= 0.95);
   assert.ok(result.evidence.passes[59] > 5, 'the commit before the culprit has to pass many times');
   assert.ok(result.failureRate > 0.15 && result.failureRate < 0.45, `estimated ${result.failureRate}`);
+});
+
+test('recovers from one failure that has nothing to do with the culprit', async () => {
+  const withOneUnluckyRun = (options: Partial<Options>) => {
+    const lab = simulatedLab({ culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5 }, seededRandom(1));
+    let unlucky = true;
+    const run: Lab['run'] = async (commit) => {
+      const result = await lab.run(commit);
+      if (commit >= 60 || !unlucky) return result;
+      unlucky = false;
+      return { ...result, outcome: 'fail' };
+    };
+    return search(COMMITS, { ...lab, run }, { ...DEFAULTS, ...options });
+  };
+  assert.equal((await withOneUnluckyRun({})).leader.last, 60);
+  assert.ok((await withOneUnluckyRun({ background: 0 })).leader.last < 60, 'the default would not matter');
 });
 
 test('needs about as many setups as git bisect when the test always fails', async () => {
@@ -86,7 +101,7 @@ test('keeps three commits set up at most and does not set one up while it is the
       assert.ok(ready.delete(commit), `${commit} was not there`);
     },
   };
-  await search(COMMITS, watched, OPTIONS);
+  await search(COMMITS, watched, DEFAULTS);
   assert.equal(most, 3);
   assert.ok(returned > 0, 'never went back to a commit that was still set up');
 });
