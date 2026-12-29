@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type History, seededRandom, simulatedLab } from '../bench/simulated-lab.ts';
+import { createModel } from '../src/model.ts';
+import { createPlanner, type Planner } from '../src/planner.ts';
 import { DEFAULTS, type Lab, type Options, search } from '../src/search.ts';
 
 const COMMITS = 101;
@@ -68,6 +70,20 @@ test('stops when the bad commit cannot be tested', async () => {
   const result = await searchHistory({ untestable: [COMMITS - 1] });
   assert.equal(result.status, 'untestable');
   assert.equal(result.runs, 0);
+});
+
+test('goes on when the bad commit was tested before and cannot be set up again', async () => {
+  const lab = simulatedLab({ culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5 }, seededRandom(1));
+  const bad = COMMITS - 1;
+  let setUps = 0;
+  const setUp: Lab['setUp'] = async (commit) => ({ ok: commit !== bad || setUps++ === 0, seconds: 50 });
+  const detour = [20, 40, 70, bad];
+  const choose = createPlanner(createModel(DEFAULTS.background));
+  const planner: Planner = (...args) => detour.shift() ?? choose(...args);
+  const result = await search(COMMITS, { ...lab, setUp }, { ...DEFAULTS, planner });
+  assert.equal(setUps, 2);
+  assert.equal(result.status, 'found');
+  assert.equal(result.leader.last, 60);
 });
 
 test('stops at the run limit and still ranks the candidates', async () => {

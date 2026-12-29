@@ -92,35 +92,35 @@ export async function search(
     else untestable.add(commit);
   }
 
-  function finish(status: Status, belief: Belief, leader: Leader): Result {
-    const row = belief.joint[leader.last];
+  function finish(status: Status): Result {
+    const belief = believe(model, evidence);
+    const leader = findLeader(belief.culprit, untestable);
+    const atRates = belief.joint[leader.last];
     const failureRate =
-      row.reduce((sum, weight, j) => sum + weight * model.rates[j], 0) / belief.culprit[leader.last];
+      atRates.reduce((sum, weight, j) => sum + weight * model.rates[j], 0) / belief.culprit[leader.last];
     return { status, leader, belief, failureRate, evidence, untestable, ...spent };
   }
 
   const bad = commits - 1;
   while (evidence.failures[bad] < REPRODUCTIONS && spent.runs < options.maxRuns * REPRODUCTION_SHARE) {
     await test(bad);
-    if (untestable.has(bad)) break;
+    if (untestable.has(bad)) return finish('untestable');
   }
+  if (evidence.failures[bad] === 0) return finish('not-reproduced');
 
   for (;;) {
     const belief = believe(model, evidence);
     const leader = findLeader(belief.culprit, untestable);
-    if (untestable.has(bad)) return finish('untestable', belief, leader);
-    if (evidence.failures[bad] === 0) return finish('not-reproduced', belief, leader);
     onBelief(leader);
     if (leader.probability >= options.confidence) {
-      const status = leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found';
-      return finish(status, belief, leader);
+      return finish(leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found');
     }
     const costs: Costs = {
       setupSeconds: (commit) => (ready.includes(commit) ? 0 : spent.setupSeconds / spent.setups),
       runSeconds: spent.runSeconds / spent.runs,
     };
     const next = spent.runs < options.maxRuns ? choose(belief, costs, untestable) : undefined;
-    if (next === undefined) return finish('undecided', belief, leader);
+    if (next === undefined) return finish('undecided');
     await test(next);
   }
 }
