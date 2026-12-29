@@ -109,6 +109,10 @@ test('shows why the bad commit cannot be tested', async (t) => {
 
 test('explains what to do about each wrong argument', async (t) => {
   const { repository, start } = workspace(t);
+  assert.match(
+    (await start('--good', 'HEAD~2', '--test', 'true')).stderr,
+    /This is not a git repository. Run/,
+  );
   numberedCommits(repository, 3);
   const git = gitIn(repository);
   git('switch', '--quiet', '--create', 'side', 'HEAD~1');
