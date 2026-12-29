@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,6 +38,16 @@ test('counts a run over the time limit as a failure and stops what it started', 
   const started = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
   assert.ok(started.length >= 3);
   assert.deepEqual(started.filter(isRunning), []);
+});
+
+test('stops a server that the test left running', async (t) => {
+  const { repository, start, temporary } = workspace(t);
+  numberedCommits(repository, 6);
+  const pids = join(temporary, '..', 'pids');
+  const command = `sleep 30 & echo $! >> '${pids}'; test $(cat number) -lt 4`;
+  assert.equal((await start('--good', 'HEAD~5', '--test', command)).code, 0);
+  const servers = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
+  await waitFor(() => !servers.some(isRunning) || undefined);
 });
 
 test('removes the worktrees on Ctrl-C, even one that the test damaged, and stops the test', async (t) => {
@@ -151,8 +161,13 @@ function workspace(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'flaky-culprit-test-'));
   const repository = mkdtempSync(join(root, 'repository-'));
   const temporary = mkdtempSync(join(root, 'tmp-'));
-  t.after(() => {
+  const started: ChildProcess[] = [];
+  t.after(async () => {
     try {
+      for (const child of started.filter(({ exitCode }) => exitCode === null)) {
+        child.kill();
+        await once(child, 'close');
+      }
       const left = readdirSync(temporary).filter((name) => name.startsWith('flaky-culprit'));
       assert.deepEqual(left, [], 'temporary files left behind');
       assert.equal(worktrees(repository), 1, 'worktrees left behind');
@@ -169,6 +184,7 @@ function workspace(t: TestContext) {
       cwd: repository,
       env: { ...env, TMPDIR: temporary },
     });
+    started.push(child);
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (text) => {
