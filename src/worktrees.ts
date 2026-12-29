@@ -46,7 +46,13 @@ async function resolveCommit(repository: string, revision: string): Promise<stri
   try {
     return await git(repository, 'rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`);
   } catch (error) {
-    throw new Error(`"${revision}" is not a commit in this repository.`, { cause: error });
+    const outside = (error as Error).message.includes('not a git repository');
+    throw new Error(
+      outside
+        ? 'This is not a git repository. Run flaky-culprit inside the one to search.'
+        : `"${revision}" is not a commit in this repository.`,
+      { cause: error },
+    );
   }
 }
 

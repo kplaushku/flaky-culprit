@@ -59,6 +59,7 @@ export function git(repository: string, ...args: string[]): Promise<string> {
     // detached: Ctrl-C must not interrupt git
     const child = spawn('git', ['-C', repository, ...args], {
       detached: true,
+      env: { ...process.env, LC_ALL: 'C' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

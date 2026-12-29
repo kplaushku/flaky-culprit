@@ -1,14 +1,15 @@
 import type { Belief, Model } from './model.ts';
 
-export interface Costs {
+export interface Prospects {
+  chance(commit: number): number;
   setupSeconds(commit: number): number;
   runSeconds: number;
 }
 
-export type Planner = (belief: Belief, costs: Costs, untestable: ReadonlySet<number>) => number | undefined;
+export type Planner = (belief: Belief, prospects: Prospects) => number | undefined;
 
 /** Max runs per visit. A visit ends at the first failure. */
-const VISIT_LENGTHS = [1, 4, 16, 64, 256];
+const VISIT_LENGTHS = [1, 8, 64];
 
 const NEGLIGIBLE_BITS = 1e-9;
 
@@ -21,7 +22,9 @@ export function createPlanner({ background, rates }: Model, visitLengths = VISIT
     runsBefore: background > 0 ? (1 - (1 - background) ** length) / background : length,
   }));
 
-  return ({ culprit, joint }, costs, untestable) => {
+  return ({ culprit, joint }, prospects) => {
+    const chance = culprit.map((_, commit) => prospects.chance(commit));
+    const setupSeconds = culprit.map((_, commit) => prospects.setupSeconds(commit));
     let best: number | undefined;
     let bestBitsPerSecond = 0;
     for (const visit of visits) {
@@ -40,16 +43,17 @@ export function createPlanner({ background, rates }: Model, visitLengths = VISIT
         quiet += quietHere;
         runs += runsHere;
         if (culprit[i] > 0) unexplained += culprit[i] * entropy(quietHere / culprit[i]);
-        if (untestable.has(i)) continue;
+        if (chance[i] === 0) continue;
 
         // mutual information: H(seen) - H(seen | culprit)
         const steady = Math.max(0, 1 - flaky);
         const bits =
           entropy(quiet + steady * visit.quietBefore) - unexplained - steady * entropy(visit.quietBefore);
-        const seconds = costs.setupSeconds(i) + costs.runSeconds * (runs + steady * visit.runsBefore);
-        if (bits > NEGLIGIBLE_BITS && bits / seconds > bestBitsPerSecond) {
+        const seconds = prospects.runSeconds * (runs + steady * visit.runsBefore);
+        const bitsPerSecond = (chance[i] * bits) / (setupSeconds[i] + chance[i] * seconds);
+        if (bits > NEGLIGIBLE_BITS && bitsPerSecond > bestBitsPerSecond) {
           best = i;
-          bestBitsPerSecond = bits / seconds;
+          bestBitsPerSecond = bitsPerSecond;
         }
       }
     }

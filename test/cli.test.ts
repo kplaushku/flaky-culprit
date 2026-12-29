@@ -54,6 +54,14 @@ test('removes the worktrees on Ctrl-C, even one that the test damaged, and stops
   assert.equal(isRunning(child), false);
 });
 
+test('removes the worktrees when nobody reads its output any more', async (t) => {
+  const { repository, start } = workspace(t);
+  numberedCommits(repository, 6);
+  const running = start('--good', 'HEAD~5', '--test', 'sleep 0.1');
+  running.process.stderr.once('data', () => running.process.stderr.destroy());
+  assert.equal((await running).code, 1);
+});
+
 test('leaves commits out that cannot be tested, and names the range they hide', async (t) => {
   const { repository, start } = workspace(t);
   numberedCommits(repository, 12);
@@ -101,6 +109,10 @@ test('shows why the bad commit cannot be tested', async (t) => {
 
 test('explains what to do about each wrong argument', async (t) => {
   const { repository, start } = workspace(t);
+  assert.match(
+    (await start('--good', 'HEAD~2', '--test', 'true')).stderr,
+    /This is not a git repository. Run/,
+  );
   numberedCommits(repository, 3);
   const git = gitIn(repository);
   git('switch', '--quiet', '--create', 'side', 'HEAD~1');

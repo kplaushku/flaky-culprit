@@ -2,6 +2,8 @@
 export interface Model {
   background: number;
   rates: number[];
+  logFail: number[];
+  logPass: number[];
 }
 
 /** Index 0 is the good commit, the last one is the bad commit. */
@@ -17,47 +19,74 @@ export interface Belief {
   joint: number[][];
 }
 
-const LOWEST_RATE = 0.005;
-const RATE_COUNT = 40;
+const LOWEST_RATE = 0.001;
+const RATE_COUNT = 50;
 
 export function createModel(background: number): Model {
-  const rates = Array.from({ length: RATE_COUNT }, (_, j) => LOWEST_RATE ** (1 - j / (RATE_COUNT - 1)));
-  return { background, rates: rates.filter((rate) => rate > background) };
+  // log-spaced, starting below the rates a search can trace, to avoid overconfidence
+  const grid = Array.from({ length: RATE_COUNT }, (_, j) => LOWEST_RATE ** (1 - j / (RATE_COUNT - 1)));
+  const rates = grid.filter((rate) => rate > background);
+  return {
+    background,
+    rates,
+    logFail: rates.map(Math.log),
+    logPass: rates.map((rate) => Math.log(1 - rate)),
+  };
 }
 
 /** Posterior with a uniform prior over the commits. */
-export function believe({ background, rates }: Model, { passes, failures }: Evidence): Belief {
+export function believe({ background, logFail, logPass }: Model, { passes, failures }: Evidence): Belief {
   let passesBefore = sum(passes);
   let failuresBefore = sum(failures);
   let passesSince = 0;
   let failuresSince = 0;
-  const logRows: number[][] = [];
-  const rowOf = new Array<number>(passes.length);
+  const rows: number[][] = [];
+  const sizes: number[] = [];
+  let largest = -Infinity;
   for (let k = passes.length - 1; k >= 0; k--) {
-    if (logRows.length === 0 || passes[k] + failures[k] > 0) {
+    if (rows.length === 0 || passes[k] + failures[k] > 0) {
       passesSince += passes[k];
       failuresSince += failures[k];
       passesBefore -= passes[k];
       failuresBefore -= failures[k];
-      const before = logPower(1 - background, passesBefore) + logPower(background, failuresBefore);
-      logRows.push(
-        rates.map((rate) => before + logPower(1 - rate, passesSince) + logPower(rate, failuresSince)),
-      );
+      const before =
+        times(passesBefore, Math.log(1 - background)) + times(failuresBefore, Math.log(background));
+      const row: number[] = [];
+      for (let j = 0; j < logFail.length; j++) {
+        row.push(before + times(passesSince, logPass[j]) + times(failuresSince, logFail[j]));
+        largest = Math.max(largest, row[j]);
+      }
+      rows.push(row);
+      sizes.push(0);
     }
-    rowOf[k] = logRows.length - 1;
+    sizes[rows.length - 1]++;
   }
 
   // avoids underflow with thousands of runs
-  const largest = Math.max(...logRows.map((row) => Math.max(...row)));
-  const rows = logRows.map((row) => row.map((x) => Math.exp(x - largest)));
-  const weights = rows.map(sum);
-  const total = sum(rowOf.map((r) => weights[r]));
-  const shares = rows.map((row) => row.map((x) => x / total));
-  return { culprit: rowOf.map((r) => weights[r] / total), joint: rowOf.map((r) => shares[r]) };
+  let total = 0;
+  const weights = rows.map((row, r) => {
+    let weight = 0;
+    for (let j = 0; j < row.length; j++) {
+      row[j] = Math.exp(row[j] - largest);
+      weight += row[j];
+    }
+    total += weight * sizes[r];
+    return weight;
+  });
+  const belief: Belief = { culprit: [], joint: [] };
+  for (let r = rows.length - 1; r >= 0; r--) {
+    for (let j = 0; j < rows[r].length; j++) rows[r][j] /= total;
+    for (let commit = 0; commit < sizes[r]; commit++) {
+      belief.culprit.push(weights[r] / total);
+      belief.joint.push(rows[r]);
+    }
+  }
+  return belief;
 }
 
-function logPower(base: number, exponent: number): number {
-  return exponent === 0 ? 0 : exponent * Math.log(base);
+/** 0 * -Infinity is 0 here. */
+function times(count: number, log: number): number {
+  return count === 0 ? 0 : count * log;
 }
 
 function sum(values: number[]): number {

@@ -23,9 +23,9 @@ const IN_SEQUENCE = `
 const IN_PARALLEL = `
   await Promise.all(PARTS.map(async (part) => parts.push(await fetchPart(part))));`;
 
-const page = (loop: string) => `import { fetchPart } from './service.js';
+const page = (parts: string[], loop: string) => `import { fetchPart } from './service.js';
 
-export const PARTS = ${JSON.stringify(PARTS)};
+export const PARTS = ${JSON.stringify(parts)};
 
 export async function renderPage() {
   const parts = [];${loop}
@@ -43,7 +43,16 @@ test('renders the parts in order', async () => {
 });
 `;
 
-export function createRepository(directory: string, culpritAt = 27) {
+interface Variation {
+  culpritAt?: number;
+  parts?: string[];
+  service?: string;
+}
+
+export function createRepository(
+  directory: string,
+  { culpritAt = 27, parts = PARTS, service = SERVICE }: Variation = {},
+) {
   const write = (path: string, text: string) => writeFileSync(join(directory, path), text);
   const writePart = (part: string, edition: number) =>
     write(`parts/${part}.html`, `<section id="${part}">Edition ${edition}</section>\n`);
@@ -73,21 +82,21 @@ export function createRepository(directory: string, culpritAt = 27) {
   const manifest = { name: 'page', version: '1.0.0' };
   write('package.json', JSON.stringify({ ...manifest, type: 'module' }));
   write('package-lock.json', JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { '': manifest } }));
-  write('service.js', SERVICE);
-  write('page.js', page(IN_SEQUENCE));
+  write('service.js', service);
+  write('page.js', page(parts, IN_SEQUENCE));
   write('page.test.js', PAGE_TEST);
-  for (const part of PARTS) writePart(part, 0);
+  for (const part of parts) writePart(part, 0);
   git(0, 'init', '--quiet', '--initial-branch=main');
-  const good = commit(0, 'Renders a page from two parts');
+  const good = commit(0, 'Renders a page from its parts');
 
   let culprit = '';
   let bad = '';
   for (let i = 1; i <= COMMITS; i++) {
     if (i === culpritAt) {
-      write('page.js', page(IN_PARALLEL));
+      write('page.js', page(parts, IN_PARALLEL));
       culprit = bad = commit(i, 'Fetches the parts in parallel');
     } else {
-      const part = PARTS[i % PARTS.length];
+      const part = parts[i % parts.length];
       writePart(part, i);
       bad = commit(i, `Updates the ${part} to edition ${i}`);
     }

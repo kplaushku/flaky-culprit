@@ -1,5 +1,5 @@
 import { type Belief, believe, createModel, type Evidence } from './model.ts';
-import { type Costs, createPlanner, type Planner } from './planner.ts';
+import { createPlanner, type Planner, type Prospects } from './planner.ts';
 
 export type Outcome = 'pass' | 'fail' | 'untestable';
 
@@ -14,12 +14,21 @@ export interface Options {
   /** Stop at this probability. */
   confidence: number;
   maxRuns: number;
+  /** Failure rate before the culprit. */
   background: number;
   /** Worktrees kept at the same time. */
-  worktrees?: number;
+  worktrees: number;
   /** Replaced by the benchmark. */
   planner?: Planner;
 }
+
+export const DEFAULTS = {
+  confidence: 0.95,
+  maxRuns: 1000,
+  // docs/decisions/0002
+  background: 0.002,
+  worktrees: 3,
+} satisfies Options;
 
 /** The most likely commit, or a range that cannot be split. */
 export interface Leader {
@@ -65,7 +74,7 @@ export async function search(
     if (ready.includes(commit)) {
       ready.splice(ready.indexOf(commit), 1);
     } else {
-      if (ready.length === (options.worktrees ?? 3)) await lab.discard(ready.shift() as number);
+      if (ready.length === options.worktrees) await lab.discard(ready.shift() as number);
       const { ok, seconds } = await lab.setUp(commit);
       spent.setups++;
       spent.setupSeconds += seconds;
@@ -83,35 +92,44 @@ export async function search(
     else untestable.add(commit);
   }
 
-  function finish(status: Status, belief: Belief, leader: Leader): Result {
-    const row = belief.joint[leader.last];
+  /** Broken commits come in stretches, so their neighbours are less promising. */
+  function chanceOfTesting(commit: number): number {
+    if (untestable.has(commit)) return 0;
+    if (untestable.size === 0 || evidence.passes[commit] + evidence.failures[commit] > 0) return 1;
+    const distance = Math.min(...[...untestable].map((broken) => Math.abs(broken - commit)));
+    return 1 - 2 ** -distance;
+  }
+
+  function finish(status: Status): Result {
+    const belief = believe(model, evidence);
+    const leader = findLeader(belief.culprit, untestable);
+    const atRates = belief.joint[leader.last];
     const failureRate =
-      row.reduce((sum, weight, j) => sum + weight * model.rates[j], 0) / belief.culprit[leader.last];
+      atRates.reduce((sum, weight, j) => sum + weight * model.rates[j], 0) / belief.culprit[leader.last];
     return { status, leader, belief, failureRate, evidence, untestable, ...spent };
   }
 
   const bad = commits - 1;
   while (evidence.failures[bad] < REPRODUCTIONS && spent.runs < options.maxRuns * REPRODUCTION_SHARE) {
     await test(bad);
-    if (untestable.has(bad)) break;
+    if (untestable.has(bad)) return finish('untestable');
   }
+  if (evidence.failures[bad] === 0) return finish('not-reproduced');
 
   for (;;) {
     const belief = believe(model, evidence);
     const leader = findLeader(belief.culprit, untestable);
-    if (untestable.has(bad)) return finish('untestable', belief, leader);
-    if (evidence.failures[bad] === 0) return finish('not-reproduced', belief, leader);
     onBelief(leader);
     if (leader.probability >= options.confidence) {
-      const status = leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found';
-      return finish(status, belief, leader);
+      return finish(leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found');
     }
-    const costs: Costs = {
+    const prospects: Prospects = {
+      chance: chanceOfTesting,
       setupSeconds: (commit) => (ready.includes(commit) ? 0 : spent.setupSeconds / spent.setups),
       runSeconds: spent.runSeconds / spent.runs,
     };
-    const next = spent.runs < options.maxRuns ? choose(belief, costs, untestable) : undefined;
-    if (next === undefined) return finish('undecided', belief, leader);
+    const next = spent.runs < options.maxRuns ? choose(belief, prospects) : undefined;
+    if (next === undefined) return finish('undecided');
     await test(next);
   }
 }

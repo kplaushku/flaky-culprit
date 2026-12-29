@@ -9,19 +9,19 @@ const commit = fc.nat(COMMITS - 1);
 const run = fc.record({ commit, failed: fc.boolean() });
 const runs = fc.array(run, { maxLength: 40 });
 
-test('probabilities sum to one', () => {
-  fc.assert(
+test('probabilities sum to one', async () => {
+  await fc.assert(
     fc.property(model, runs, (m, seen) => {
       assertClose([sum(believe(m, count(seen)).culprit)], [1]);
     }),
   );
 });
 
-test('equals Bayes rule applied one run at a time, in any order', () => {
+test('equals Bayes rule applied one run at a time, in any order', async () => {
   const twoOrders = runs.chain((seen) =>
     fc.tuple(fc.constant(seen), fc.shuffledSubarray(seen, { minLength: seen.length })),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(model, twoOrders, (m, [seen, shuffled]) => {
       const { culprit } = believe(m, count(seen));
       assertClose(culprit, oneRunAtATime(m, seen));
@@ -30,8 +30,8 @@ test('equals Bayes rule applied one run at a time, in any order', () => {
   );
 });
 
-test('a failure never makes a later culprit more likely, and rules it out without a background rate', () => {
-  fc.assert(
+test('a failure never makes a later culprit more likely, and rules it out without a background rate', async () => {
+  await fc.assert(
     fc.property(model, runs, commit, (m, seen, at) => {
       const before = later(m, seen, at);
       const after = later(m, [...seen, { commit: at, failed: true }], at);
@@ -41,8 +41,8 @@ test('a failure never makes a later culprit more likely, and rules it out withou
   );
 });
 
-test('a pass never makes a later culprit less likely', () => {
-  fc.assert(
+test('a pass never makes a later culprit less likely', async () => {
+  await fc.assert(
     fc.property(model, runs, commit, (m, seen, at) => {
       const before = later(m, seen, at);
       const after = later(m, [...seen, { commit: at, failed: false }], at);

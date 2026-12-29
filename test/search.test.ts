@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type History, seededRandom, simulatedLab } from '../bench/simulated-lab.ts';
-import { type Lab, type Options, search } from '../src/search.ts';
+import { createModel } from '../src/model.ts';
+import { createPlanner, type Planner } from '../src/planner.ts';
+import { DEFAULTS, type Lab, type Options, search } from '../src/search.ts';
 
 const COMMITS = 101;
-const OPTIONS: Options = { confidence: 0.95, maxRuns: 1000, background: 0 };
 
 function searchHistory(history: Partial<History>, options: Partial<Options> = {}) {
   const lab = simulatedLab(
     { culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5, ...history },
     seededRandom(1),
   );
-  return search(COMMITS, lab, { ...OPTIONS, ...options });
+  return search(COMMITS, lab, { ...DEFAULTS, ...options });
 }
 
 test('finds the commit that made a test fail three times in ten', async () => {
@@ -21,6 +22,22 @@ test('finds the commit that made a test fail three times in ten', async () => {
   assert.ok(result.leader.probability >= 0.95);
   assert.ok(result.evidence.passes[59] > 5, 'the commit before the culprit has to pass many times');
   assert.ok(result.failureRate > 0.15 && result.failureRate < 0.45, `estimated ${result.failureRate}`);
+});
+
+test('recovers from one failure that has nothing to do with the culprit', async () => {
+  const withOneUnluckyRun = (options: Partial<Options>) => {
+    const lab = simulatedLab({ culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5 }, seededRandom(1));
+    let unlucky = true;
+    const run: Lab['run'] = async (commit) => {
+      const result = await lab.run(commit);
+      if (commit >= 60 || !unlucky) return result;
+      unlucky = false;
+      return { ...result, outcome: 'fail' };
+    };
+    return search(COMMITS, { ...lab, run }, { ...DEFAULTS, ...options });
+  };
+  assert.equal((await withOneUnluckyRun({})).leader.last, 60);
+  assert.ok((await withOneUnluckyRun({ background: 0 })).leader.last < 60, 'the default would not matter');
 });
 
 test('needs about as many setups as git bisect when the test always fails', async () => {
@@ -49,10 +66,34 @@ test('names a range when the commits inside it cannot be tested', async () => {
   assert.deepEqual([result.leader.first, result.leader.last], [40, 44]);
 });
 
+test('walks around a stretch of broken commits without setting up each of them', async () => {
+  const untestable = Array.from({ length: 20 }, (_, i) => 40 + i);
+  const result = await searchHistory({ culprit: 75, untestable });
+  assert.equal(result.leader.last, 75);
+  assert.ok(
+    result.untestable.size > 0 && result.untestable.size <= 5,
+    `tried ${result.untestable.size} of 20`,
+  );
+});
+
 test('stops when the bad commit cannot be tested', async () => {
   const result = await searchHistory({ untestable: [COMMITS - 1] });
   assert.equal(result.status, 'untestable');
   assert.equal(result.runs, 0);
+});
+
+test('goes on when the bad commit was tested before and cannot be set up again', async () => {
+  const lab = simulatedLab({ culprit: 60, rate: 0.3, setupSeconds: 50, runSeconds: 5 }, seededRandom(1));
+  const bad = COMMITS - 1;
+  let setUps = 0;
+  const setUp: Lab['setUp'] = async (commit) => ({ ok: commit !== bad || setUps++ === 0, seconds: 50 });
+  const detour = [20, 40, 70, bad];
+  const choose = createPlanner(createModel(DEFAULTS.background));
+  const planner: Planner = (...args) => detour.shift() ?? choose(...args);
+  const result = await search(COMMITS, { ...lab, setUp }, { ...DEFAULTS, planner });
+  assert.equal(setUps, 2);
+  assert.equal(result.status, 'found');
+  assert.equal(result.leader.last, 60);
 });
 
 test('stops at the run limit and still ranks the candidates', async () => {
@@ -62,31 +103,28 @@ test('stops at the run limit and still ranks the candidates', async () => {
   assert.ok(result.leader.probability > 1 / COMMITS && result.leader.probability < 0.95);
 });
 
-test('keeps three commits set up at most and does not set one up while it is there', async () => {
+test('keeps the three commits that it used last set up, and goes back to them for free', async () => {
   const lab = simulatedLab({ culprit: 60, rate: 0.2, setupSeconds: 1, runSeconds: 1 }, seededRandom(2));
-  const ready = new Set<number>();
-  let most = 0;
+  /** Least recently used first. */
+  let ready: number[] = [];
   let returned = 0;
-  let previous = -1;
   const watched: Lab = {
     async setUp(commit) {
-      assert.ok(!ready.has(commit), `${commit} was set up already`);
-      ready.add(commit);
-      most = Math.max(most, ready.size);
-      previous = commit;
+      assert.ok(!ready.includes(commit), `${commit} was set up already`);
+      ready.push(commit);
+      assert.ok(ready.length <= 3, `${ready} are set up`);
       return lab.setUp(commit);
     },
     async run(commit) {
-      assert.ok(ready.has(commit), `${commit} is not set up`);
-      if (commit !== previous) returned++;
-      previous = commit;
+      assert.ok(ready.includes(commit), `${commit} is not set up`);
+      if (commit !== ready[ready.length - 1]) returned++;
+      ready = [...ready.filter((other) => other !== commit), commit];
       return lab.run(commit);
     },
     async discard(commit) {
-      assert.ok(ready.delete(commit), `${commit} was not there`);
+      assert.equal(commit, ready.shift(), 'gave up a worktree that it used more recently');
     },
   };
-  await search(COMMITS, watched, OPTIONS);
-  assert.equal(most, 3);
+  await search(COMMITS, watched, DEFAULTS);
   assert.ok(returned > 0, 'never went back to a commit that was still set up');
 });

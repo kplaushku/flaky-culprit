@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { parseArgs } from 'node:util';
 import { describe, Progress, toJson } from './output.ts';
-import { type Options, search } from './search.ts';
+import { DEFAULTS, type Options, search } from './search.ts';
 import { type Commands, listCommits, Worktrees } from './worktrees.ts';
 
 const USAGE = `Usage: flaky-culprit --good <rev> --test <command> [options]
@@ -15,10 +15,11 @@ Finds the commit that made a test flaky, and says how sure it is.
   --test <command>     runs the test: exit code 0 is a pass, 125 means that the
                        commit cannot be tested, anything else is a failure
   --setup <command>    prepares a fresh checkout, for example "npm ci"
-  --confidence <p>     stop when one commit is this likely (default: 0.95)
-  --max-runs <n>       stop after this many runs of the test (default: 1000)
+  --confidence <p>     stop when one commit is this likely (default: ${DEFAULTS.confidence})
+  --max-runs <n>       stop after this many runs of the test (default: ${DEFAULTS.maxRuns})
   --timeout <seconds>  count a run that takes longer as a failure
-  --background <rate>  how often the test fails at the good commit (default: 0)
+  --background <rate>  how often the test failed already before it became flaky,
+                       for whatever reason (default: ${DEFAULTS.background})
   --json               print the result as JSON
   --version, --help
 
@@ -55,6 +56,7 @@ function readArguments(args: string[]): Arguments | 'help' | 'version' {
     return Number(text);
   };
   return {
+    ...DEFAULTS,
     good,
     bad,
     test,
@@ -79,10 +81,10 @@ function parse(args: string[]) {
         bad: { type: 'string', default: 'HEAD' },
         test: { type: 'string' },
         setup: { type: 'string' },
-        confidence: { type: 'string', default: '0.95' },
-        'max-runs': { type: 'string', default: '1000' },
+        confidence: { type: 'string', default: String(DEFAULTS.confidence) },
+        'max-runs': { type: 'string', default: String(DEFAULTS.maxRuns) },
         timeout: { type: 'string' },
-        background: { type: 'string', default: '0' },
+        background: { type: 'string', default: String(DEFAULTS.background) },
         json: { type: 'boolean', default: false },
         help: { type: 'boolean' },
         version: { type: 'boolean' },
@@ -107,6 +109,10 @@ async function main(args: string[]): Promise<number> {
   const interrupt = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => interrupt.abort(new Interrupted(signal)));
+  }
+  // a closed pipe must not skip the cleanup
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (error) => interrupt.abort(error));
   }
   const repository = process.cwd();
   const commits = await listCommits(repository, options.good, options.bad);
