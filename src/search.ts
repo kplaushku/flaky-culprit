@@ -1,0 +1,130 @@
+import { type Belief, believe, createModel, type Evidence } from './model.ts';
+import { type Costs, createPlanner, type Planner } from './planner.ts';
+
+export type Outcome = 'pass' | 'fail' | 'untestable';
+
+/** Runs commits: worktrees in the CLI, a simulation in the benchmark. */
+export interface Lab {
+  setUp(commit: number): Promise<{ ok: boolean; seconds: number }>;
+  run(commit: number): Promise<{ outcome: Outcome; seconds: number }>;
+  discard(commit: number): Promise<void>;
+}
+
+export interface Options {
+  /** Stop at this probability. */
+  confidence: number;
+  maxRuns: number;
+  background: number;
+  /** Worktrees kept at the same time. */
+  worktrees?: number;
+  /** Replaced by the benchmark. */
+  planner?: Planner;
+}
+
+/** The most likely commit, or a range that cannot be split. */
+export interface Leader {
+  first: number;
+  last: number;
+  probability: number;
+}
+
+export type Status = 'found' | 'narrowed' | 'undecided' | 'not-reproduced' | 'untestable';
+
+export interface Result {
+  status: Status;
+  leader: Leader;
+  belief: Belief;
+  failureRate: number;
+  evidence: Evidence;
+  untestable: ReadonlySet<number>;
+  runs: number;
+  runSeconds: number;
+  setups: number;
+  setupSeconds: number;
+}
+
+/** Failures to see at the bad commit before searching. */
+const REPRODUCTIONS = 3;
+const REPRODUCTION_SHARE = 0.2;
+
+export async function search(
+  commits: number,
+  lab: Lab,
+  options: Options,
+  onBelief: (leader: Leader) => void = () => {},
+): Promise<Result> {
+  const model = createModel(options.background);
+  const choose = options.planner ?? createPlanner(model);
+  const evidence: Evidence = { passes: Array(commits).fill(0), failures: Array(commits).fill(0) };
+  const untestable = new Set<number>();
+  const spent = { runs: 0, runSeconds: 0, setups: 0, setupSeconds: 0 };
+  /** Least recently used first. */
+  const ready: number[] = [];
+
+  async function test(commit: number): Promise<void> {
+    if (ready.includes(commit)) {
+      ready.splice(ready.indexOf(commit), 1);
+    } else {
+      if (ready.length === (options.worktrees ?? 3)) await lab.discard(ready.shift() as number);
+      const { ok, seconds } = await lab.setUp(commit);
+      spent.setups++;
+      spent.setupSeconds += seconds;
+      if (!ok) {
+        untestable.add(commit);
+        return lab.discard(commit);
+      }
+    }
+    ready.push(commit);
+    const { outcome, seconds } = await lab.run(commit);
+    spent.runs++;
+    spent.runSeconds += seconds;
+    if (outcome === 'pass') evidence.passes[commit]++;
+    else if (outcome === 'fail') evidence.failures[commit]++;
+    else untestable.add(commit);
+  }
+
+  function finish(status: Status, belief: Belief, leader: Leader): Result {
+    const row = belief.joint[leader.last];
+    const failureRate =
+      row.reduce((sum, weight, j) => sum + weight * model.rates[j], 0) / belief.culprit[leader.last];
+    return { status, leader, belief, failureRate, evidence, untestable, ...spent };
+  }
+
+  const bad = commits - 1;
+  while (evidence.failures[bad] < REPRODUCTIONS && spent.runs < options.maxRuns * REPRODUCTION_SHARE) {
+    await test(bad);
+    if (untestable.has(bad)) break;
+  }
+
+  for (;;) {
+    const belief = believe(model, evidence);
+    const leader = findLeader(belief.culprit, untestable);
+    if (untestable.has(bad)) return finish('untestable', belief, leader);
+    if (evidence.failures[bad] === 0) return finish('not-reproduced', belief, leader);
+    onBelief(leader);
+    if (leader.probability >= options.confidence) {
+      return finish(leader.first === leader.last ? 'found' : 'narrowed', belief, leader);
+    }
+    const costs: Costs = {
+      setupSeconds: (commit) => (ready.includes(commit) ? 0 : spent.setupSeconds / spent.setups),
+      runSeconds: spent.runSeconds / spent.runs,
+    };
+    const next = spent.runs < options.maxRuns ? choose(belief, costs, untestable) : undefined;
+    if (next === undefined) return finish('undecided', belief, leader);
+    await test(next);
+  }
+}
+
+function findLeader(culprit: number[], untestable: ReadonlySet<number>): Leader {
+  let leader: Leader = { first: 0, last: 0, probability: 0 };
+  let first = 0;
+  let probability = 0;
+  for (let k = 0; k < culprit.length; k++) {
+    probability += culprit[k];
+    if (untestable.has(k) && k < culprit.length - 1) continue;
+    if (probability > leader.probability) leader = { first, last: k, probability };
+    first = k + 1;
+    probability = 0;
+  }
+  return leader;
+}
