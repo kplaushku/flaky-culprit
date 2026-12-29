@@ -133,8 +133,7 @@ export class Worktrees implements Lab {
   }
 }
 
-function outcomeOf({ code, timedOut }: Exit): Outcome {
-  if (timedOut) return 'fail';
+function outcomeOf({ code }: Exit): Outcome {
   if (code === 0) return 'pass';
   // 125: same as git bisect run. 126 and 127: the command could not start
   return code === 125 || code === 126 || code === 127 ? 'untestable' : 'fail';

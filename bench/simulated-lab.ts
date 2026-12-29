@@ -9,15 +9,25 @@ export interface History {
   untestable?: number[];
 }
 
+const MOST_CALLS = 20_000;
+
 export function simulatedLab(history: History, random: () => number): Lab {
   const { culprit, rate, background = 0, setupSeconds, runSeconds, untestable = [] } = history;
+  let calls = 0;
+  const count = () => {
+    if (++calls > MOST_CALLS) throw new Error(`The search did not end after ${MOST_CALLS} setups and runs.`);
+  };
   return {
-    setUp: async (commit) => ({ ok: !untestable.includes(commit), seconds: setupSeconds }),
-    run: async (commit) => ({
-      outcome: random() < (commit >= culprit ? rate : background) ? 'fail' : 'pass',
-      seconds: runSeconds,
-    }),
-    discard: async () => {},
+    async setUp(commit) {
+      count();
+      return { ok: !untestable.includes(commit), seconds: setupSeconds };
+    },
+    async run(commit) {
+      count();
+      const failed = random() < (commit >= culprit ? rate : background);
+      return { outcome: failed ? 'fail' : 'pass', seconds: runSeconds };
+    },
+    async discard() {},
   };
 }
 
