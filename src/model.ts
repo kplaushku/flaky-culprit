@@ -19,10 +19,11 @@ export interface Belief {
   joint: number[][];
 }
 
-const LOWEST_RATE = 0.005;
-const RATE_COUNT = 40;
+const LOWEST_RATE = 0.001;
+const RATE_COUNT = 50;
 
 export function createModel(background: number): Model {
+  // log-spaced, starting below the rates a search can trace, to avoid overconfidence
   const grid = Array.from({ length: RATE_COUNT }, (_, j) => LOWEST_RATE ** (1 - j / (RATE_COUNT - 1)));
   const rates = grid.filter((rate) => rate > background);
   return {
