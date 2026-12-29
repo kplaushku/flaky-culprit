@@ -32,8 +32,7 @@ test('needs about as many setups as git bisect when the test always fails', asyn
 
 test('says when the good commit was flaky already', async () => {
   const result = await searchHistory({ culprit: 0 });
-  assert.equal(result.status, 'found');
-  assert.equal(result.leader.last, 0);
+  assert.equal(result.status, 'flaky-before');
   assert.ok(result.evidence.failures[0] > 0);
 });
 

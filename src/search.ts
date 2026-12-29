@@ -28,7 +28,7 @@ export interface Leader {
   probability: number;
 }
 
-export type Status = 'found' | 'narrowed' | 'undecided' | 'not-reproduced' | 'untestable';
+export type Status = 'found' | 'narrowed' | 'flaky-before' | 'undecided' | 'not-reproduced' | 'untestable';
 
 export interface Result {
   status: Status;
@@ -103,7 +103,8 @@ export async function search(
     if (evidence.failures[bad] === 0) return finish('not-reproduced', belief, leader);
     onBelief(leader);
     if (leader.probability >= options.confidence) {
-      return finish(leader.first === leader.last ? 'found' : 'narrowed', belief, leader);
+      const status = leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found';
+      return finish(status, belief, leader);
     }
     const costs: Costs = {
       setupSeconds: (commit) => (ready.includes(commit) ? 0 : spent.setupSeconds / spent.setups),
