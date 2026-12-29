@@ -1,5 +1,5 @@
 import { type Belief, believe, createModel, type Evidence } from './model.ts';
-import { type Costs, createPlanner, type Planner } from './planner.ts';
+import { createPlanner, type Planner, type Prospects } from './planner.ts';
 
 export type Outcome = 'pass' | 'fail' | 'untestable';
 
@@ -92,6 +92,14 @@ export async function search(
     else untestable.add(commit);
   }
 
+  /** Broken commits come in stretches, so their neighbours are less promising. */
+  function chanceOfTesting(commit: number): number {
+    if (untestable.has(commit)) return 0;
+    if (untestable.size === 0 || evidence.passes[commit] + evidence.failures[commit] > 0) return 1;
+    const distance = Math.min(...[...untestable].map((broken) => Math.abs(broken - commit)));
+    return 1 - 2 ** -distance;
+  }
+
   function finish(status: Status): Result {
     const belief = believe(model, evidence);
     const leader = findLeader(belief.culprit, untestable);
@@ -115,11 +123,12 @@ export async function search(
     if (leader.probability >= options.confidence) {
       return finish(leader.first < leader.last ? 'narrowed' : leader.last === 0 ? 'flaky-before' : 'found');
     }
-    const costs: Costs = {
+    const prospects: Prospects = {
+      chance: chanceOfTesting,
       setupSeconds: (commit) => (ready.includes(commit) ? 0 : spent.setupSeconds / spent.setups),
       runSeconds: spent.runSeconds / spent.runs,
     };
-    const next = spent.runs < options.maxRuns ? choose(belief, costs, untestable) : undefined;
+    const next = spent.runs < options.maxRuns ? choose(belief, prospects) : undefined;
     if (next === undefined) return finish('undecided');
     await test(next);
   }

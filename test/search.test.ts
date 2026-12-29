@@ -66,6 +66,16 @@ test('names a range when the commits inside it cannot be tested', async () => {
   assert.deepEqual([result.leader.first, result.leader.last], [40, 44]);
 });
 
+test('walks around a stretch of broken commits without setting up each of them', async () => {
+  const untestable = Array.from({ length: 20 }, (_, i) => 40 + i);
+  const result = await searchHistory({ culprit: 75, untestable });
+  assert.equal(result.leader.last, 75);
+  assert.ok(
+    result.untestable.size > 0 && result.untestable.size <= 5,
+    `tried ${result.untestable.size} of 20`,
+  );
+});
+
 test('stops when the bad commit cannot be tested', async () => {
   const result = await searchHistory({ untestable: [COMMITS - 1] });
   assert.equal(result.status, 'untestable');

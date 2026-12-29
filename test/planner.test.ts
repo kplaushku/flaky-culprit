@@ -2,36 +2,33 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as fc from 'fast-check';
 import { type Belief, believe, createModel, type Model } from '../src/model.ts';
-import { createPlanner } from '../src/planner.ts';
+import { createPlanner, type Prospects } from '../src/planner.ts';
 
 const VISITS = [1, 8, 64];
-const NONE: ReadonlySet<number> = new Set();
+const testable = () => 1;
 
-test('picks the visit with the most information per second, as computed by brute force', () => {
+test('picks the visit with the most information per second, as computed by brute force', async () => {
   const evidence = fc
     .array(fc.record({ passes: fc.nat(20), failures: fc.nat(3) }), { minLength: 2, maxLength: 7 })
     .map((seen) => ({ passes: seen.map((s) => s.passes), failures: seen.map((s) => s.failures) }));
-  fc.assert(
+  const perCommit = <T>(value: fc.Arbitrary<T>) => fc.array(value, { minLength: 7, maxLength: 7 });
+  await fc.assert(
     fc.property(
       fc.constantFrom(0, 0.02).map(createModel),
       evidence,
-      fc.uniqueArray(fc.nat(6), { maxLength: 3 }),
-      fc.uniqueArray(fc.nat(6), { maxLength: 3 }),
-      fc.integer({ min: 0, max: 200 }),
-      (model, seen, ready, skipped, setup) => {
+      perCommit(fc.constantFrom(0, 0.5, 1)),
+      perCommit(fc.constantFrom(0, 3, 200)),
+      (model, seen, chances, setups) => {
         const belief = believe(model, seen);
-        const setupSeconds = (commit: number) => (ready.includes(commit) ? 0 : setup);
-        const untestable = new Set(skipped);
-        const choice = createPlanner(model)(belief, { setupSeconds, runSeconds: 2 }, untestable);
+        const prospects = {
+          chance: (commit: number) => chances[commit],
+          setupSeconds: (commit: number) => setups[commit],
+          runSeconds: 2,
+        };
+        const choice = createPlanner(model)(belief, prospects);
 
         const scores = seen.passes.map((_, commit) =>
-          untestable.has(commit)
-            ? 0
-            : Math.max(
-                ...VISITS.map((length) =>
-                  bruteForceScore(model, belief, commit, length, setupSeconds(commit), 2),
-                ),
-              ),
+          Math.max(...VISITS.map((length) => bruteForceScore(model, belief, commit, length, prospects))),
         );
         const best = Math.max(...scores);
         if (choice === undefined) assert.ok(best < 1e-8, `nothing chosen, but one visit scores ${best}`);
@@ -44,7 +41,8 @@ test('picks the visit with the most information per second, as computed by brute
 test('halves the range when the test always fails', () => {
   const model = createModel(0);
   const belief = believe(model, { passes: zeros(64), failures: [...zeros(63), 40] });
-  assert.equal(createPlanner(model)(belief, { setupSeconds: () => 60, runSeconds: 1 }, NONE), 31);
+  const prospects = { chance: testable, setupSeconds: () => 60, runSeconds: 1 };
+  assert.equal(createPlanner(model)(belief, prospects), 31);
 });
 
 test('stays at a commit that is set up until leaving it is worth a setup', () => {
@@ -52,8 +50,8 @@ test('stays at a commit that is set up until leaving it is worth a setup', () =>
   const at = (passes: number, setup: number) => {
     const seen = { passes: [...zeros(64), 7], failures: [...zeros(64), 3] };
     seen.passes[32] = passes;
-    const costs = { setupSeconds: (commit: number) => (commit === 32 ? 0 : setup), runSeconds: 1 };
-    return createPlanner(model)(believe(model, seen), costs, NONE);
+    const setupSeconds = (commit: number) => (commit === 32 ? 0 : setup);
+    return createPlanner(model)(believe(model, seen), { chance: testable, setupSeconds, runSeconds: 1 });
   };
   assert.notEqual(at(3, 0), 32);
   assert.equal(at(3, 60), 32);
@@ -63,10 +61,12 @@ test('stays at a commit that is set up until leaving it is worth a setup', () =>
 test('has nothing to choose when no testable commit separates the candidates', () => {
   const model = createModel(0);
   const belief = believe(model, { passes: [0, 0, 5], failures: [0, 0, 3] });
-  assert.equal(
-    createPlanner(model)(belief, { setupSeconds: () => 1, runSeconds: 1 }, new Set([0, 1])),
-    undefined,
-  );
+  const prospects = {
+    chance: (commit: number) => Number(commit === 2),
+    setupSeconds: () => 1,
+    runSeconds: 1,
+  };
+  assert.equal(createPlanner(model)(belief, prospects), undefined);
 });
 
 function bruteForceScore(
@@ -74,9 +74,9 @@ function bruteForceScore(
   { culprit, joint }: Belief,
   commit: number,
   length: number,
-  setup: number,
-  run: number,
+  { chance, setupSeconds, runSeconds }: Prospects,
 ): number {
+  if (chance(commit) === 0) return 0;
   const quiet = culprit.map(() => 0);
   const loud = culprit.map(() => 0);
   let runs = 0;
@@ -93,7 +93,7 @@ function bruteForceScore(
     });
   });
   const bits = entropy(culprit) - sum(quiet) * entropy(quiet) - sum(loud) * entropy(loud);
-  return bits / (setup + run * runs);
+  return (chance(commit) * bits) / (setupSeconds(commit) + chance(commit) * runSeconds * runs);
 }
 
 function entropy(weights: number[]): number {
