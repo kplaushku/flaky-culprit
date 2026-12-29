@@ -8,7 +8,7 @@ export interface Costs {
 export type Planner = (belief: Belief, costs: Costs, untestable: ReadonlySet<number>) => number | undefined;
 
 /** Max runs per visit. A visit ends at the first failure. */
-const VISIT_LENGTHS = [1, 4, 16, 64, 256];
+const VISIT_LENGTHS = [1, 8, 64];
 
 const NEGLIGIBLE_BITS = 1e-9;
 
@@ -22,6 +22,7 @@ export function createPlanner({ background, rates }: Model, visitLengths = VISIT
   }));
 
   return ({ culprit, joint }, costs, untestable) => {
+    const setupSeconds = culprit.map((_, commit) => costs.setupSeconds(commit));
     let best: number | undefined;
     let bestBitsPerSecond = 0;
     for (const visit of visits) {
@@ -46,7 +47,7 @@ export function createPlanner({ background, rates }: Model, visitLengths = VISIT
         const steady = Math.max(0, 1 - flaky);
         const bits =
           entropy(quiet + steady * visit.quietBefore) - unexplained - steady * entropy(visit.quietBefore);
-        const seconds = costs.setupSeconds(i) + costs.runSeconds * (runs + steady * visit.runsBefore);
+        const seconds = setupSeconds[i] + costs.runSeconds * (runs + steady * visit.runsBefore);
         if (bits > NEGLIGIBLE_BITS && bits / seconds > bestBitsPerSecond) {
           best = i;
           bestBitsPerSecond = bits / seconds;

@@ -4,7 +4,7 @@ import * as fc from 'fast-check';
 import { type Belief, believe, createModel, type Model } from '../src/model.ts';
 import { createPlanner } from '../src/planner.ts';
 
-const VISITS = [1, 4, 16, 64, 256];
+const VISITS = [1, 8, 64];
 const NONE: ReadonlySet<number> = new Set();
 
 test('picks the visit with the most information per second, as computed by brute force', () => {
