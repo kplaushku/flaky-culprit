@@ -17,7 +17,7 @@ export interface Options {
   /** Failure rate before the culprit. */
   background: number;
   /** Worktrees kept at the same time. */
-  worktrees?: number;
+  worktrees: number;
   /** Replaced by the benchmark. */
   planner?: Planner;
 }
@@ -27,6 +27,7 @@ export const DEFAULTS = {
   maxRuns: 1000,
   // docs/decisions/0002
   background: 0.002,
+  worktrees: 3,
 } satisfies Options;
 
 /** The most likely commit, or a range that cannot be split. */
@@ -73,7 +74,7 @@ export async function search(
     if (ready.includes(commit)) {
       ready.splice(ready.indexOf(commit), 1);
     } else {
-      if (ready.length === (options.worktrees ?? 3)) await lab.discard(ready.shift() as number);
+      if (ready.length === options.worktrees) await lab.discard(ready.shift() as number);
       const { ok, seconds } = await lab.setUp(commit);
       spent.setups++;
       spent.setupSeconds += seconds;

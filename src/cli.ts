@@ -56,6 +56,7 @@ function readArguments(args: string[]): Arguments | 'help' | 'version' {
     return Number(text);
   };
   return {
+    ...DEFAULTS,
     good,
     bad,
     test,

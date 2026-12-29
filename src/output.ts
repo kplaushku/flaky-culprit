@@ -83,7 +83,7 @@ export function describe(result: Result, commits: Commit[]): string {
     case 'undecided':
       return [
         `Not sure enough after ${count(runs, 'run')}. The most likely culprit is ${culprit.short}, with probability ${percent(leader.probability)}.`,
-        `Raise --max-runs to continue the search for longer. ${cost}`,
+        `Search again with a higher --max-runs, or accept a lower --confidence. ${cost}`,
         '',
         table(result, commits),
       ].join('\n');
@@ -103,7 +103,7 @@ function table({ belief, evidence, leader, untestable }: Result, commits: Commit
     .sort((a, b) => b.probability - a.probability)
     .slice(0, 5)
     .map(({ commit }) => commit);
-  const width = Math.max(...commits.map((commit) => commit.short.length));
+  const width = commits.reduce((longest, { short }) => Math.max(longest, short.length), 0);
   const rows = commits.flatMap(({ short, subject }, k) => {
     const runs = evidence.passes[k] + evidence.failures[k];
     const leads = k >= leader.first && k <= leader.last;
