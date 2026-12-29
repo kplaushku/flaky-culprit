@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { DEFAULTS } from '../src/search.ts';
 import {
   bisect,
   COMMITS,
@@ -27,7 +28,7 @@ interface Task {
   measure: PolicyName | 'calibration';
   scenario: Scenario;
 }
-type Calibration = { stated: number; right: number }[];
+type Calibration = { share: number; stated: number; right: number }[];
 
 const TRIALS = Number(process.argv[2] ?? 1000);
 const RATES = [0.5, 0.2, 0.1, 0.05];
@@ -84,7 +85,11 @@ async function measure({ measure, scenario }: Task): Promise<Summary | Calibrati
   const trials = await runTrials(flakyCulprit({ confidence: Math.max(...LEVELS) }), scenario, TRIALS);
   return LEVELS.map((_, i) => {
     const reached = trials.flatMap((trial) => trial.reached.slice(i, i + 1));
-    return { stated: mean(reached.map((r) => r.stated)), right: mean(reached.map((r) => Number(r.right))) };
+    return {
+      share: reached.length / TRIALS,
+      stated: mean(reached.map((r) => r.stated)),
+      right: mean(reached.map((r) => Number(r.right))),
+    };
   });
 }
 
@@ -95,7 +100,7 @@ async function main(): Promise<void> {
   );
   console.log(`Every number is an average over ${TRIALS} simulated searches.`);
 
-  const calibrated = byRate(50);
+  const calibrated = byRate(50, [...RATES, 0.02]);
   const results = await inThreads([
     ...TABLES.flatMap(({ policies, scenarios }) =>
       policies.flatMap((policy) => scenarios.map((scenario) => ({ measure: policy, scenario }))),
@@ -124,14 +129,21 @@ async function main(): Promise<void> {
     (scenario) => results.get(key({ measure: 'calibration', scenario })) as Calibration,
   );
   console.log('\nHow often the most likely commit is the culprit when it first reaches a probability');
-  console.log(
-    'at least'.padEnd(12) + 'average'.padStart(8) + calibrated.columns.map((c) => c.padStart(16)).join(''),
-  );
+  const line = (label: string, stated: string, cells: string[]) =>
+    console.log(label.padEnd(12) + stated.padStart(8) + cells.map((cell) => cell.padStart(16)).join(''));
+  line('at least', 'average', calibrated.columns);
   for (const [i, level] of LEVELS.entries()) {
-    const stated = mean(levels.map((rate) => rate[i].stated));
-    const right = levels.map((rate) => percent(rate[i].right).padStart(16)).join('');
-    console.log(percent(level).padEnd(12) + percent(stated).padStart(8) + right);
+    const reached = levels.map((rate) => rate[i]).filter(({ share }) => share > 0);
+    const right = levels.map((rate) => percent(rate[i].right));
+    line(percent(level), percent(mean(reached.map(({ stated }) => stated))), right);
   }
+  console.log(`Searches that get to ${percent(DEFAULTS.confidence)} within ${DEFAULTS.maxRuns} runs`);
+  const usual = LEVELS.indexOf(DEFAULTS.confidence);
+  line(
+    '',
+    '',
+    levels.map((rate) => percent(rate[usual].share)),
+  );
   console.log(`\n${((performance.now() - start) / 1000).toFixed(0)} s in ${availableParallelism()} threads`);
 }
 
@@ -191,5 +203,5 @@ function mean(values: number[]): number {
 }
 
 function percent(x: number): string {
-  return `${(100 * x).toFixed(1)}%`;
+  return Number.isNaN(x) ? '-' : `${(100 * x).toFixed(1)}%`;
 }
